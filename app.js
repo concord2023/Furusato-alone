@@ -93,15 +93,16 @@ function mapNested(d){
   out.social=out.social??out.socialInsurance??out.社会保険料等の金額??null;
   out.incomeTax=out.incomeTax??out.withholdingTax??out.源泉徴収税額??null;
   out.salaryIncomeAfterDeduction=out.salaryIncomeAfterDeduction??out.employmentIncome??out.給与所得控除後の金額??null;
-  out.deductionsTotal=out.deductionsTotal??out.deductions??out.所得控除の額の合計額??null;
+  out.deductionsTotal=out.deductionsTotal??out.totalDeductions??out.deductions??out.所得控除の額の合計額??null;
   out.lifeInsuranceDeduction=out.lifeInsuranceDeduction??out.生命保険料の控除額??null;
-  out.earthquakeInsuranceDeduction=out.earthquakeInsuranceDeduction??out.地震保険料の控除額??null;
+  out.earthquakeInsuranceDeduction=out.earthquakeInsuranceDeduction??out.earthquakeDeduction??out.地震保険料の控除額??null;
   out.incomeAdjustment=out.incomeAdjustment??out.incomeAdjustmentDeduction??out.所得金額調整控除額??null;
   out.specialDependent=out.specialDependent??out.specialDependentDeduction??out.特定親族特別控除の額??null;
   // 扶養人数は、読み取り済みJSONの構造化フィールドをそのまま保存する。
   // アプリ側で帳票の証拠文字列を再解析しない。
   out.dependentGeneralCount=out.dependentGeneralCount??out.generalDependentCount??out.一般扶養親族数??out.その他扶養親族数??null;
   out.dependentSpecificCount=out.dependentSpecificCount??out.specificDependentCount??out.特定扶養親族数??out.特定扶養親族の数??null;
+  out.dependentElderlyCount=out.dependentElderlyCount??out.elderlyDependentCount??out.老人扶養親族数??null;
   out.specialDependentCount=out.specialDependentCount??out.特定親族特別控除対象者数??out.特定親族特別扶養人数??null;
  }
  return out;
@@ -211,7 +212,7 @@ function sourceLifeFromWithholding(w,year){
  return 0;
 }
 function sourceBasicFromWithholding(w,year,income){return pickNum(w,['basicDeduction','基礎控除','基礎控除額'])??basicDeduction(income,year)}
-function sourceEarthFromWithholding(w){const direct=pickNum(w,['earthquakeInsuranceDeduction','地震保険料控除','地震保険料控除額']);const old=pickNum(w,['oldLongTermDamageInsurance','旧長期損害保険料'])??0;return (direct??0)+Math.min(15000,old)}
+function sourceEarthFromWithholding(w){const direct=pickNum(w,['earthquakeInsuranceDeduction','earthquakeDeduction','地震保険料控除','地震保険料控除額','地震保険料の控除額']);const old=pickNum(w,['oldLongTermDamageInsurance','旧長期損害保険料'])??0;return (direct??0)+Math.min(15000,old)}
 function sourceDeductionResidual(w,year){if(!w||w.deductionsTotal==null)return 0;const social=num(w.socialInsurance??w.social), basic=sourceBasicFromWithholding(w,year,num(w.salaryIncomeAfterDeduction)), life=sourceLifeFromWithholding(w,year), earth=sourceEarthFromWithholding(w);return Math.max(0,num(w.deductionsTotal)-social-basic-life-earth)}
 function sourceIdecoFromWithholding(w){return pickNum(w,['ideco','iDeCo','小規模企業共済等掛金','小規模企業共済等掛金控除','smallBusinessMutualAid'])}
 function sourceDependentBreakdown(w,year){
@@ -219,7 +220,7 @@ function sourceDependentBreakdown(w,year){
  const direct=pickNum(w,['dependentDeduction','dependentDeductionAmount','扶養控除','扶養控除額','所得控除内訳の扶養控除']);
  const generalCount=pickNum(w,['dependentGeneralCount','generalDependentCount','一般扶養親族数','その他扶養親族数'])??0;
  const specificCount=pickNum(w,['dependentSpecificCount','specificDependentCount','特定扶養親族数','特定扶養親族の数'])??0;
- const elderlyCount=pickNum(w,['dependentElderlyCount','老人扶養親族数'])??0;
+ const elderlyCount=pickNum(w,['dependentElderlyCount','elderlyDependentCount','老人扶養親族数'])??0;
  const cohabitingElderlyCount=pickNum(w,['dependentElderlyCohabitingCount','同居老親等数'])??0;
  // 2025年以降の「特親」は、特定扶養親族とは別の「特定親族特別控除」対象人数。
  // 年ごとに制度が違うため、JSONの構造化フィールドをそのまま使用する。
@@ -258,13 +259,16 @@ function calcBasisSide(w,year,m,side,includeComparison=false){
  const tempOn=basisOn(m,'temporary',side), lifeOn=basisOn(m,'life',side), earthOn=basisOn(m,'earthquake',side), idecoOn=basisOn(m,'ideco',side), natOn=basisOn(m,'nationalPension',side), daughterOn=basisOn(m,'daughterNationalPension',side), depOn=basisOn(m,'dependents',side);
  const payment=(side==='source'?sourceBasePayment:salaryBasePayment)+(tempOn?manualTemporary:0);
  const social=(side==='source'?sourceSocial:salarySocial)+(natOn?manualNat:0)+(daughterOn?manualDaughter:0);
- const life=lifeOn?manualLife:(side==='source'?sourceLife:0);
- const earth=earthOn?manualEarth:(side==='source'?sourceEarth:0);
- const ideco=idecoOn?manualIdeco:(side==='source'?(sourceIdeco??0):0);
+ // 源泉徴収票で読み取れる項目は源泉の値を優先する。手動入力は源泉に無い項目
+ // (iDeCo・娘の国民年金など) と、源泉から読み取れなかった場合の補完に使う。
+ const life=side==='source'?(sourceLife>0?sourceLife:(lifeOn?manualLife:0)):(lifeOn?manualLife:0);
+ const earth=side==='source'?(sourceEarth>0?sourceEarth:(earthOn?manualEarth:0)):(earthOn?manualEarth:0);
+ const ideco=side==='source'?((sourceIdeco??0)>0?sourceIdeco:(idecoOn?manualIdeco:0)):(idecoOn?manualIdeco:0);
  const nat=natOn?manualNat:0;
  const daughter=daughterOn?manualDaughter:0;
- const dependentOrdinary=depOn?manualDependentBreakdown.ordinary:(side==='source'?sourceDependentBreakdownValue.ordinary:0);
- const specialDependent=depOn?manualDependentBreakdown.special:(side==='source'?sourceDependentBreakdownValue.special:0);
+ const depFromSource=side==='source'&&sourceDependentBreakdownValue.total>0;
+ const dependentOrdinary=depFromSource?sourceDependentBreakdownValue.ordinary:(depOn?manualDependentBreakdown.ordinary:0);
+ const specialDependent=depFromSource?sourceDependentBreakdownValue.special:(depOn?manualDependentBreakdown.special:0);
  const dependent=dependentOrdinary+specialDependent;
  const salaryDed=salaryDeduction(payment,year);
  const baseIncome=side==='source' ? (tempOn?Math.max(0,payment-salaryDed):sourceIncomeOriginal) : Math.max(0,payment-salaryDed);
